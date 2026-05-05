@@ -3,9 +3,10 @@
  * soon as a sentence boundary lands, so each phrase can start TTS while the
  * next phrase is still being generated.
  *
- * Heuristic: flush at `[.!?]` followed by whitespace OR end of buffer (on
- * `finish()`). Also flush when the buffer exceeds `maxChars` even without a
- * punctuation boundary, so we don't sit on very long unpunctuated runs.
+ * Heuristic: flush at `[.!?]` followed by whitespace, or at punctuation that
+ * is safely terminal in the current buffer. Also flush when the buffer exceeds
+ * `maxChars` even without a punctuation boundary, so we don't sit on very long
+ * unpunctuated runs.
  *
  * Known limitations (acceptable for a demo):
  *   • Abbreviations like `Dr.` and `e.g.` cause an early flush. In practice
@@ -74,11 +75,23 @@ function findSentenceBoundary(s: string, minChars: number): number {
   for (let i = minChars; i < s.length; i++) {
     const c = s[i];
     if (c === "." || c === "!" || c === "?") {
+      if (isDecimalPoint(s, i)) continue;
+
       const next = s[i + 1];
+      if (c === "." && next === undefined) continue;
+
       if (next === undefined || next === " " || next === "\n" || next === "\t") {
         return i + 1;
       }
     }
   }
   return -1;
+}
+
+function isDecimalPoint(s: string, i: number): boolean {
+  return s[i] === "." && isDigit(s[i - 1]) && isDigit(s[i + 1]);
+}
+
+function isDigit(c: string | undefined): boolean {
+  return c !== undefined && c >= "0" && c <= "9";
 }

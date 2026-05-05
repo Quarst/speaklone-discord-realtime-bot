@@ -10,15 +10,6 @@ import type {
 } from "./types.js";
 
 /**
- * Some Speaklone 1.2.x builds hold the HTTP response socket open after the
- * final audio bytes have been written instead of emitting the `0\r\n\r\n`
- * chunked terminator. If the client waited for a clean EOF the `/say` promise
- * would only resolve after a multi-second tail timeout. This is the gap we
- * treat as "stream is effectively done".
- */
-const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 600;
-
-/**
  * SpeakloneOpenAICompatibleProvider — talks to the Speaklone local API
  * (OpenAI-compatible audio routes). See docs/openai-compatible-local-api.md
  * in the main repo for the wire contract.
@@ -115,40 +106,28 @@ export class SpeakloneOpenAICompatibleProvider implements TTSProvider {
     }
 
     const upstream = res.body as unknown as Readable;
-    const idleMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS;
     const out = new PassThrough();
-    let idleTimer: NodeJS.Timeout | null = null;
     let finished = false;
 
-    const finish = (source: "upstream-end" | "idle" | "error", err?: Error) => {
+    const finish = (source: "upstream-end" | "closed" | "error", err?: Error) => {
       if (finished) return;
       finished = true;
-      if (idleTimer) clearTimeout(idleTimer);
       if (err) out.destroy(err);
       else out.end();
-      // Tell the server to stop generating — nothing we do client-side will
-      // stop the stall on its end, but aborting at least releases the fetch.
       if (source !== "upstream-end") controller.abort(new Error(`stream ${source}`));
       upstream.destroy?.();
     };
 
-    const armIdleTimer = () => {
-      if (idleTimer) clearTimeout(idleTimer);
-      idleTimer = setTimeout(() => finish("idle"), idleMs);
-    };
-
     upstream.on("data", (chunk: Buffer) => {
-      armIdleTimer();
       out.write(chunk);
     });
     upstream.once("end", () => finish("upstream-end"));
     upstream.once("error", (err) => finish("error", err));
-    armIdleTimer();
 
     return {
       audio: out,
       hintedSampleRateHz: sampleRateHz,
-      close: () => finish("error", new Error("stream closed by caller")),
+      close: () => finish("closed", new Error("stream closed by caller")),
     };
   }
 
